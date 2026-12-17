@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>C108 · 購入希望の確認</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#5147df" />
+          <path
+            d="M7 12l11-5 11 5-11 5zM7 18l11 5 11-5M7 24l11 5 11-5"
+            stroke="white"
+            stroke-width="2.5"
+            fill="none"
+            stroke-linejoin="round"
+          />
+        </svg>
+        Comiket <b>C108</b>
+      </div>
+      <div id="account" hidden><span id="user"></span><button id="logout">ログアウト</button></div>
+    </header>
+    <main id="gate">
+      <div class="ticket">
+        <div class="stub">
+          <span>COMIC MARKET</span><strong>C108</strong><span>DAY 01　 /　 WEST 1・2</span>
+        </div>
+        <div class="signin">
+          <h1>購入希望の確認</h1>
+          <p id="notice" role="status">参加状況を確認しています…</p>
+          <a id="login" class="button primary" href="/auth/login" hidden>Discordでログイン</a>
+          <button id="retry" hidden>再読み込み</button>
+        </div>
+      </div>
+    </main>
+    <main id="workspace" hidden>
+      <div class="heading">
+        <h1>購入希望の確認</h1>
+        <span class="area">1日目　/　西1・2ホール</span>
+        <div class="progress">
+          <span id="stats"></span><progress id="meter" value="0" max="1"></progress>
+        </div>
+      </div>
+      <div class="columns">
+        <aside class="panel">
+          <nav id="filters" aria-label="確認状況"></nav>
+          <input
+            type="search"
+            id="search"
+            placeholder="配置・商品・希望者で検索"
+            aria-label="投稿を検索"
+          />
+          <div id="list"></div>
+        </aside>
+        <section class="panel source">
+          <div class="title">
+            <h2>元の投稿</h2>
+            <a id="original" target="_blank" rel="noopener noreferrer">Discordで開く ↗</a>
+          </div>
+          <div id="preview"></div>
+        </section>
+        <section class="panel edit">
+          <div class="title">
+            <h2>登録内容</h2>
+            <span id="state"></span>
+          </div>
+          <form id="form">
+            <p id="updated" hidden></p>
+            <div class="pair">
+              <label>配置<input id="location" maxlength="60" required placeholder="あ01a" /></label>
+              <label
+                >サークル名<input id="circle" maxlength="160" required placeholder="お品書きで確認"
+              /></label>
+            </div>
+            <div id="products"></div>
+            <button id="add" type="button">＋ 商品を追加</button>
+            <label
+              >メモ <small>任意</small><textarea id="memo" maxlength="1000" rows="2"></textarea>
+            </label>
+            <div id="history"></div>
+            <div id="alert" role="alert" hidden></div>
+            <div id="actions">
+              <button id="exclude" type="button">除外</button>
+              <button id="draft" type="button">下書き保存</button>
+              <button id="approve" class="primary" type="submit">確定して次へ</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </main>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>
