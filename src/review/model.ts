@@ -18,6 +18,7 @@ export type Product = {
   requester: string;
 };
 export interface Draft {
+  priority?: string;
   location: string;
   circle: string;
   products: Product[];
@@ -60,6 +61,7 @@ export function valid(d: Draft, status: Status): boolean {
   return (
     ['draft', 'approved', 'excluded'].includes(status) &&
     !!d &&
+    (d.priority === undefined || field(d.priority, 40)) &&
     field(d.location, 60, required) &&
     field(d.circle, 160, required) &&
     field(d.memo, 1000) &&

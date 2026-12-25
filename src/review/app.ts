@@ -3,12 +3,15 @@ import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ReviewTarget } from './config.js';
 import { valid, type Person } from './model.js';
+import { checkedPairs, type DiscordAccess } from './channels.js';
 import type { ReviewStore } from './store.js';
 
 export interface Settings extends ReviewTarget {
   origin: string;
   clientId: string;
   secret: string;
+  discord?: DiscordAccess;
+  backup?: () => { status: string; lastSuccess: string | null };
 }
 type Session = { token: string; expires: number; user: Person };
 
@@ -34,6 +37,7 @@ export function createApp(db: ReviewStore, settings: Settings, request = fetch) 
   }
   const callback = origin + '/auth/callback';
   const enabled = !!secret && /^\d{16,20}$/.test(clientId);
+  const importing = new Set<string>();
   const sessions = new Map<string, Session>();
   const pending = new Map<string, number>();
   const prefix = secure ? '__Host-c108-' : 'c108-';
@@ -101,8 +105,7 @@ export function createApp(db: ReviewStore, settings: Settings, request = fetch) 
       const styleNonce = nonce();
       res.writeHead(403, {
         'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy':
-          `default-src 'none'; style-src 'nonce-${styleNonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+        'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${styleNonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
       });
       res.end(loginPage.replace('{{nonce}}', styleNonce));
     };
@@ -211,16 +214,40 @@ export function createApp(db: ReviewStore, settings: Settings, request = fetch) 
         res.end(files.get(file));
         return;
       }
-      if (path !== '/api/reviews' || (!get && req.method !== 'PUT'))
+      if (!['/api/reviews', '/api/channels', '/api/import', '/api/backup'].includes(path))
         return send(404, { error: 'not_found' });
-      const list = () =>
-        send(200, { user: session.user, channelId, guildId, singleBook, items: db.list() });
-      if (get) return list();
+      const discord = settings.discord;
+      const backup = () => settings.backup?.() ?? { status: 'disabled', lastSuccess: null };
+      if (get && path === '/api/backup') return send(200, backup());
+      if (get && path === '/api/channels') {
+        if (!discord) return send(503, { error: 'configuration' });
+        const directory = await discord.directory();
+        if (!active()) return forbidden();
+        return send(200, { ...directory, ...db.configuration() });
+      }
+      const config = db.configuration();
+      const selected = url.searchParams.get('source') ?? config.pairs[0]?.source ?? channelId;
+      const list = (extra: Record<string, unknown> = {}) =>
+        send(200, {
+          user: session.user,
+          channelId: selected,
+          legacy: channelId,
+          guildId,
+          singleBook,
+          ...db.configuration(),
+          backup: backup(),
+          items: db.list(selected),
+          ...extra,
+        });
+      if (path === '/api/reviews' && get)
+        return db.contains(selected) ? list() : send(404, { error: 'source' });
+      if (req.method !== 'PUT') return send(405, { error: 'method' });
       let body = '';
       req.setEncoding('utf8');
       for await (const chunk of req) {
         body += chunk;
-        if (body.length > 50000) return send(413, { error: 'size' });
+        if (body.length > (path === '/api/channels' ? 262144 : 50000))
+          return send(413, { error: 'size' });
       }
       let input;
       try {
@@ -228,15 +255,48 @@ export function createApp(db: ReviewStore, settings: Settings, request = fetch) 
       } catch {
         return send(400, { error: 'invalid' });
       }
+      if (!active()) return forbidden();
+      if (path === '/api/channels') {
+        if (!discord) return send(503, { error: 'configuration' });
+        if (!Number.isSafeInteger(input?.version)) return send(400, { error: 'invalid' });
+        const directory = await discord.directory();
+        const pairs = checkedPairs(input.pairs, directory);
+        if (!pairs) return send(400, { error: 'pairs' });
+        if (!active()) return forbidden();
+        if (!db.configure(input.version, pairs)) return send(409, { error: 'conflict' });
+        return send(200, db.configuration());
+      }
+      if (!db.contains(selected)) return send(404, { error: 'source' });
+      if (path === '/api/import') {
+        if (!discord) return send(503, { error: 'configuration' });
+        if (importing.has(selected)) return send(409, { error: 'busy' });
+        importing.add(selected);
+        try {
+          const directory = await discord.directory();
+          if (!directory.channels.some((c) => c.id === selected))
+            return send(404, { error: 'source' });
+          const posts = await discord.posts(selected);
+          if (!posts.length) return send(422, { error: 'empty' });
+          if (!active() || !(await membership(session.token)) || !active()) return forbidden();
+          if (!db.contains(selected) || db.configuration().version !== config.version)
+            return send(409, { error: 'conflict' });
+          const changed = db.ingest(posts, selected);
+          return list({ imported: posts.length, changed });
+        } finally {
+          importing.delete(selected);
+        }
+      }
+      if (path !== '/api/reviews') return send(405, { error: 'method' });
       if (
         !input ||
+        typeof input.id !== 'string' ||
         !/^\d{16,20}$/.test(input.id) ||
         !Number.isSafeInteger(input.version) ||
         !valid(input.draft, input.status)
       )
         return send(400, { error: 'invalid' });
       if (!active()) return forbidden();
-      if (!db.save(input.id, input.version, input.status, input.draft, session.user))
+      if (!db.save(input.id, input.version, input.status, input.draft, session.user, selected))
         return send(409, { error: 'conflict' });
       return list();
     } catch {

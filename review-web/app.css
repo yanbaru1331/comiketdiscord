@@ -566,3 +566,135 @@ textarea {
     padding: 10px 14px;
   }
 }
+.tools,
+.categories,
+.mapping-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tools {
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.tools select {
+  width: min(360px, 100%);
+}
+select {
+  border: 1px solid #d7dbe6;
+  background: white;
+  border-radius: 9px;
+  color: inherit;
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+  font: inherit;
+}
+#settings {
+  margin-left: auto;
+}
+.priority {
+  margin-top: 14px;
+}
+#feedback:not(:empty) {
+  font-size: 14px;
+  color: #414574;
+  margin: 0 0 16px;
+}
+#backup.problem {
+  color: #a2321d;
+}
+dialog {
+  border: 0;
+  border-radius: 16px;
+  color: inherit;
+  padding: 0;
+  width: min(1020px, 96vw);
+  max-height: 90vh;
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog::backdrop {
+  background: #15203d70;
+}
+dialog .contents {
+  overflow: auto;
+  padding: 18px 22px;
+  font-size: 14px;
+}
+dialog .title {
+  flex: none;
+  flex-wrap: wrap;
+}
+dialog .title:last-child {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+dialog .title span {
+  flex: 1;
+  font-size: 13px;
+  min-width: 130px;
+  color: #4c5480;
+}
+.categories {
+  align-items: end;
+  margin: 16px 0;
+  background: #f2f2fc;
+  padding: 14px;
+  border-radius: 10px;
+}
+.categories label,
+.mapping-row label {
+  flex: 1;
+  min-width: 0;
+}
+.mapping-row label:first-child {
+  flex: 0.8;
+}
+.mapping-row {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  align-items: start;
+}
+.mapping-row button {
+  margin-top: 27px;
+}
+.mapping-row small {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mapping-row select,
+.categories select {
+  display: block;
+  margin-top: 6px;
+  font-size: 14px;
+}
+@media (max-width: 790px) {
+  .categories,
+  .mapping-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .mapping-row button {
+    margin: 0;
+    justify-self: end;
+  }
+  .tools button {
+    font-size: 13px;
+    padding: 10px;
+  }
+  dialog .contents {
+    padding: 12px;
+  }
+  dialog .title {
+    padding: 12px 14px;
+  }
+  .tools select {
+    width: 100%;
+  }
+}

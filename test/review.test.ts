@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createApp } from '../src/review/app.js';
+import { createApp, type Settings } from '../src/review/app.js';
 import { ReviewStore } from '../src/review/store.js';
 import { reviewTarget } from '../src/review/config.js';
 import { suggest, valid, type Source } from '../src/review/model.js';
@@ -67,7 +67,7 @@ test('同じ投稿の再取込は冪等、変更時は手修正を保ったま�
 });
 const origin = 'https://review.example.org';
 const settings = { ...target, origin, clientId: '5'.repeat(18), secret: 'test-secret' };
-function harness(db: ReviewStore, config = settings) {
+function harness(db: ReviewStore, config: Settings = settings) {
   let membership = 200;
   let pending = false;
   let roles = [target.roleId];
@@ -139,7 +139,17 @@ function harness(db: ReviewStore, config = settings) {
     },
   };
 }
-const routes = ['/', '/app.css', '/app.js', '/login.js', '/api/reviews', '/missing'];
+const routes = [
+  '/',
+  '/app.css',
+  '/app.js',
+  '/login.js',
+  '/api/channels',
+  '/api/import',
+  '/api/backup',
+  '/api/reviews',
+  '/missing',
+];
 test('未認証は静的ファイル、API、ログアウト、未知のパスも403。トップから再ログインできる', async (t) => {
   const db = new ReviewStore(':memory:', target);
   t.after(() => db.close());
@@ -259,4 +269,161 @@ test('認証成功後のみ管理画面を表示し、ログアウト後や期�
   const expired = await signIn();
   t.mock.timers.tick(3600 * 1000);
   for (const path of routes) assert.equal((await call(path, expired)).code, 403, path);
+});
+
+import { checkedPairs, channelKey } from '../src/review/channels.js';
+import { purchaseList } from '../src/review/publish.js';
+import { backupTables, pack, unpack, BackupWorker } from '../src/review/backup.js';
+import { requestsFor } from '../src/review/sheets.js';
+const src = '7'.repeat(18),
+  dest = '8'.repeat(18);
+const pair = { label: '1日目 東123', source: src, destination: dest };
+const directory = {
+  categories: [
+    { id: 'cat1', name: '希望' },
+    { id: 'cat2', name: '当日' },
+  ],
+  channels: [
+    {
+      id: src,
+      category: 'cat1',
+      name: 'day1_東123_ちゃんと購入',
+      ...channelKey('day1_東123_ちゃんと購入'),
+    },
+    { id: dest, category: 'cat2', name: '東-123', ...channelKey('東-123') },
+  ],
+};
+test('日程ごとの複数の購入希望チャンネルを同一会場へ紐づける', () => {
+  assert.deepEqual(channelKey('day3_東123_ちゃんと購入'), { day: '3', key: '東123' });
+  assert.equal(channelKey('西12_購入報告').key, channelKey('西-12').key);
+  const more = { ...pair, source: 'other' };
+  assert.equal(checkedPairs([pair, more], directory), null);
+  assert.equal(checkedPairs([pair, pair], directory), null);
+  assert.equal(checkedPairs([{ ...pair, destination: src }], directory), null);
+  const channels = Array.from({ length: 80 }, (_, i) => ({
+    ...directory.channels[0]!,
+    id: String(i),
+  }));
+  const pairs = channels.map((c) => ({ ...pair, source: c.id }));
+  assert.deepEqual(
+    checkedPairs(pairs, { ...directory, channels: [...directory.channels, ...channels] }),
+    pairs,
+  );
+});
+test('カテゴリー設定・再取り込み・確定・当日用データ・解除の分離', async (t) => {
+  const db = new ReviewStore(':memory:', target);
+  t.after(() => db.close());
+  const discord = {
+    directory: async () => directory,
+    posts: async (id: string) => {
+      assert.equal(id, src);
+      return [source];
+    },
+  };
+  const { call, signIn, revoke } = harness(db, { ...settings, discord });
+  const sid = await signIn();
+  const path = '/api/channels';
+  assert.equal((await call(path, sid)).code, 200);
+  assert.equal(
+    (await call(path, sid, { version: 1, pairs: [{ ...pair, destination: 'unknown' }] })).code,
+    400,
+  );
+  assert.equal((await call(path, sid, { version: 1, pairs: [pair] })).code, 200);
+  assert.equal((await call(path, sid, { version: 1, pairs: [] })).code, 409);
+  assert.equal((await call('/api/import?source=' + dest, sid, {})).code, 404);
+  const result = await call('/api/import?source=' + src, sid, {});
+  assert.equal(result.code, 200);
+  assert.equal(JSON.parse(result.body).imported, 1);
+  assert.deepEqual(db.list(), []);
+  assert.equal(purchaseList(db, src)?.items.length, 0);
+  const body = { version: 1, id: source.id, draft, status: 'approved' };
+  assert.equal((await call('/api/reviews?source=' + target.channelId, sid, body)).code, 409);
+  assert.equal((await call('/api/reviews?source=' + src, sid, body)).code, 200);
+  const onSite = purchaseList(db, src)!;
+  assert.equal(onSite.route.destination, dest);
+  assert.equal(onSite.items[0]?.unitPrice, 500);
+  assert.equal((await call(path, sid, { version: 2, pairs: [] })).code, 200);
+  assert.equal(purchaseList(db, src), undefined);
+  assert.equal(db.list(src).length, 1);
+  revoke();
+  assert.equal((await call(path, sid, { version: 3, pairs: [pair] })).code, 403);
+});
+test('復元データは全件を保持。希望者別の集計は確定分のみでユーザー入力は文字列', (t) => {
+  const db = new ReviewStore(':memory:', target),
+    other = new ReviewStore(':memory:', target);
+  t.after(() => {
+    db.close();
+    other.close();
+  });
+  db.configure(1, [pair]);
+  db.ingest([source, { ...source, id: '123' }], src);
+  db.save(
+    source.id,
+    1,
+    'approved',
+    {
+      ...draft,
+      circle: '=1+1',
+      products: [{ name: '新刊', price: 500, quantity: 3, requester: 'A×2、B' }],
+    },
+    user,
+    src,
+  );
+  const snapshot = db.snapshot();
+  const tabs = backupTables(snapshot);
+  assert.equal(tabs[1]?.rows[0]?.[7], 1500);
+  assert.deepEqual(tabs[1]?.rows[0]?.slice(11), [2, 1, 0]);
+  const req = requestsFor(tabs, []);
+  const encoded = JSON.stringify(req);
+  assert.ok(encoded.includes('"stringValue":"=1+1"'));
+  assert.ok(!encoded.includes('formulaValue'));
+  const cells = pack(snapshot);
+  other.restore(unpack(cells));
+  assert.deepEqual(other.snapshot(), snapshot);
+  cells[1]![0] += 'x';
+  assert.throws(() => unpack(cells));
+  assert.throws(() => other.restore(snapshot));
+});
+test('Google障害中の更新と同期中の更新は次回送信し、同じ版は重複送信しない', async (t) => {
+  const db = new ReviewStore(':memory:', target);
+  t.after(() => db.close());
+  const seen: number[] = [];
+  const worker = new BackupWorker(db, async (snap) => {
+    seen.push(snap.revision);
+    if (seen.length === 1) throw Error('offline');
+    if (seen.length === 2) db.ingest([source]);
+  });
+  await worker.tick();
+  assert.equal(worker.status().status, 'failed');
+  db.configure(1, [pair]);
+  await worker.tick();
+  assert.equal(seen.length, 1);
+  await worker.tick(Date.now() + 61000);
+  assert.equal(worker.status().status, 'pending');
+  await worker.tick();
+  await worker.tick();
+  assert.deepEqual(seen, [1, 2, 3]);
+  assert.equal(worker.status().status, 'ok');
+});
+
+import { visibleToRole } from '../src/review/channels.js';
+import { ChannelType, PermissionFlagsBits, type APIChannel } from 'discord.js';
+test('Botだけが読めるチャンネルは選択肢から除外する', () => {
+  const bits = String(PermissionFlagsBits.ReadMessageHistory | PermissionFlagsBits.ViewChannel);
+  const roles = [
+    { id: guildId, permissions: bits },
+    { id: target.roleId, permissions: '0' },
+  ];
+  const deny = { id: guildId, type: 0, deny: bits, allow: '0' };
+  const allow = { id: target.roleId, type: 0, allow: bits, deny: '0' };
+  const isVisible = (rules: (typeof deny)[]) =>
+    visibleToRole(
+      { type: ChannelType.GuildText, permission_overwrites: rules } as APIChannel,
+      guildId,
+      target.roleId,
+      roles,
+    );
+  assert.ok(isVisible([]));
+  assert.ok(!isVisible([deny]));
+  assert.ok(isVisible([deny, allow]));
 });
