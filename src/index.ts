@@ -229,8 +229,69 @@ client.on('error', (error) => {
   console.error('Discord client error:', error);
 });
 
+async function postPages(
+  destinationChannel: import('discord.js').SendableChannels,
+  pages: PurchaseCandidatePage[],
+) {
+  for (const page of pages) {
+    const states = new Map<string, MutableCircleState>();
+    const sentMessage = await destinationChannel.send({
+      embeds: [renderPurchaseCandidatePage(page, states)],
+      components: [buildExceptionButton()],
+    });
+    publishedMessages.set(sentMessage.id, {
+      message: sentMessage,
+      page,
+      states,
+    });
+
+    for (const emoji of numberEmojis.slice(0, page.circles.length)) {
+      await sentMessage.react(emoji);
+    }
+  }
+}
+
+const publishing = new Set<string>();
+async function postReviewedList(message: Message) {
+  if (
+    !message.inGuild() ||
+    message.guildId !== process.env.DISCORD_GUILD_ID ||
+    !process.env.REVIEW_ROLE_ID
+  )
+    return;
+  if (publishing.has(message.channelId)) return;
+  publishing.add(message.channelId);
+  try {
+    const member = await message.guild.members.fetch({ user: message.author.id, force: true });
+    if (member.pending || !member.roles.cache.has(process.env.REVIEW_ROLE_ID)) return;
+    const { reviewTarget } = await import('./review/config.js');
+    const { openReviewStore } = await import('./review/store.js');
+    const { purchaseList } = await import('./review/publish.js');
+    const store = openReviewStore(reviewTarget(process.env));
+    try {
+      const list = purchaseList(store, message.channelId);
+      if (!list || !list.items.length) return;
+      const dest = await message.guild.channels.fetch(list.route.destination);
+      if (!dest?.isSendable() || dest.guildId !== message.guildId) return;
+      if (
+        store.configuration().pairs.find((p) => p.source === message.channelId)?.destination !==
+        dest.id
+      )
+        return;
+      await postPages(dest, buildPurchaseCandidatePages(list.items, list.route.label));
+    } finally {
+      store.close();
+    }
+  } catch {
+    console.error('確定した購入リストの投稿に失敗しました');
+  } finally {
+    publishing.delete(message.channelId);
+  }
+}
+
 client.on('messageCreate', async (message: Message) => {
   if (message.author.bot) return;
+  if (message.content.trim() === '!当日リスト') return postReviewedList(message);
   const targets = listCommands.get(message.content.trim());
   if (!targets) return;
 
@@ -253,22 +314,7 @@ client.on('messageCreate', async (message: Message) => {
       const items = await source.load();
       const pages = buildPurchaseCandidatePages(items, target.sheetName);
 
-      for (const page of pages) {
-        const states = new Map<string, MutableCircleState>();
-        const sentMessage = await destinationChannel.send({
-          embeds: [renderPurchaseCandidatePage(page, states)],
-          components: [buildExceptionButton()],
-        });
-        publishedMessages.set(sentMessage.id, {
-          message: sentMessage,
-          page,
-          states,
-        });
-
-        for (const emoji of numberEmojis.slice(0, page.circles.length)) {
-          await sentMessage.react(emoji);
-        }
-      }
+      await postPages(destinationChannel, pages);
     }
   } catch (error) {
     console.error('購入リストの送信に失敗しました:', error);

@@ -227,7 +227,7 @@ function select(id) {
   drawSource(r.source);
   $('state').replaceChildren(badge(r.status));
   $('products').replaceChildren();
-  for (const key of ['circle', 'location', 'memo']) $(key).value = r.draft[key];
+  for (const key of ['circle', 'location', 'memo', 'priority']) $(key).value = r.draft[key] ?? '';
   r.draft.products.forEach(addProduct);
   $('history').textContent = r.editor
     ? '最終更新　' + r.editor.name + '　' + format(r.updated)
@@ -253,6 +253,7 @@ async function save(status) {
   if (busy) return;
   const r = current();
   const draft = {
+    priority: $('priority').value.trim(),
     location: $('location').value.trim(),
     circle: $('circle').value.trim(),
     memo: $('memo').value.trim(),
@@ -272,7 +273,7 @@ async function save(status) {
   $('form').inert = true;
   $('alert').hidden = true;
   try {
-    const res = await fetch('/api/reviews', {
+    const res = await fetch('/api/reviews?source=' + data.channelId, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: r.id, version: r.version, draft, status }),
@@ -288,6 +289,7 @@ async function save(status) {
       throw Error('入力内容を確認してください。未入力がある場合は下書き保存できます。');
     if (!res.ok) throw Error('保存できませんでした。接続を確認して再試行してください。');
     data = await res.json();
+    displayBackup(data.backup);
     const rows = results();
     const next = [...previous.slice(index + 1), ...previous.slice(0, index)].find((p) =>
       rows.some((x) => x.id === p.id && x.status === 'draft'),
@@ -343,23 +345,288 @@ $('search').oninput = () => {
   else select(results()[0]?.id);
 };
 window.onbeforeunload = (e) => {
-  if (dirty) {
+  if (dirty || mappingDirty) {
     e.preventDefault();
     e.returnValue = true;
   }
 };
-async function init() {
-  const res = await fetch('/api/reviews');
-  if (res.status === 403) {
+let directory,
+  mappingDirty = false;
+const option = (label, value) => new Option(label, value);
+function displayBackup(info) {
+  const states = {
+    ok: '同期済み',
+    pending: '同期待ち',
+    syncing: '同期中',
+    failed: '同期失敗・再試行待ち',
+    disabled: '未設定',
+  };
+  $('backup').textContent =
+    'スプレッドシート　' +
+    states[info.status] +
+    (info.lastSuccess ? '　最終同期 ' + format(info.lastSuccess) : '');
+  $('backup').classList.toggle('problem', info.status === 'failed');
+}
+async function api(path, body) {
+  const r = await fetch(
+    '/api/' + path,
+    body
+      ? {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      : {},
+  );
+  if (r.status === 401 || r.status === 403) {
+    dirty = mappingDirty = false;
     location.replace('/');
-    return;
+    throw Error('再ログインしてください');
   }
-  if (!res.ok) throw new Error('読み込みに失敗しました。');
-  data = await res.json();
+  const result = await r.json();
+  if (!r.ok)
+    throw Error(
+      {
+        pairs: 'チャンネルの重複や削除、表示名の空欄を確認してください。',
+        source: 'チャンネルが見つかりません。設定を確認してください。',
+        conflict: '別の担当者が設定を更新しました。設定を開き直してください。',
+        busy: '他の担当者が取り込み中です。',
+        empty: '投稿がありません。Discordの履歴閲覧権限も確認してください。',
+      }[result.error] || '処理できませんでした。Discordの権限と接続を確認してください。',
+    );
+  return result;
+}
+function updatePage(result) {
+  data = result;
   $('workspace').hidden = $('account').hidden = false;
   $('user').textContent = data.user.name;
+  displayBackup(data.backup);
+  $('channel').replaceChildren(...data.pairs.map((p) => option(p.label, p.source)));
+  if (!data.pairs.some((p) => p.source === data.legacy))
+    $('channel').add(option('C108　1日目・西12（過去分）', data.legacy));
+  $('channel').value = data.channelId;
+  $('search').value = '';
+  filter = 'all';
   select(data.items.find((r) => r.status === 'draft')?.id || data.items[0]?.id);
 }
-init().catch(() => {
-  document.body.textContent = '読み込みに失敗しました。再読み込みしてください。';
-});
+async function changeChannel(id, importing = false) {
+  const prev = data?.channelId;
+  if (busy || !canLeave()) {
+    if (prev) $('channel').value = prev;
+    return;
+  }
+  busy = true;
+  $('workspace').inert = true;
+  $('feedback').textContent = importing ? 'Discordの投稿とリアクションを確認しています…' : '';
+  try {
+    const result = await api(
+      (importing ? 'import' : 'reviews') + (id ? '?source=' + id : ''),
+      importing ? {} : undefined,
+    );
+    updatePage(result);
+    $('feedback').textContent = importing
+      ? result.imported + '件を確認し、' + result.changed + '件を更新しました。'
+      : data.items.length
+        ? ''
+        : '「Discordから取り込む」でこのチャンネルの投稿を仮登録できます。';
+  } catch (e) {
+    if (prev) $('channel').value = prev;
+    $('workspace').hidden = false;
+    $('feedback').textContent = e.message;
+  } finally {
+    busy = false;
+    $('workspace').inert = false;
+  }
+}
+$('channel').onchange = () => changeChannel($('channel').value);
+$('import').onclick = () => changeChannel(data.channelId, true);
+const inCat = (id) => directory.channels.filter((c) => c.category === id);
+function addPair(pair = {}) {
+  const row = el('div', '', 'mapping-row');
+  const label = el('input');
+  label.maxLength = 64;
+  label.placeholder = '1日目 東123';
+  label.value = pair.label || '';
+  const wrapper = el('label', '表示名');
+  wrapper.append(label);
+  row.append(wrapper);
+  for (const [key, caption, preset] of [
+    ['source', 'ちゃんと購入用', 'fromCat'],
+    ['destination', '当日用', 'toCat'],
+  ]) {
+    const field = el('label', caption),
+      sel = el('select');
+    sel.dataset.key = key;
+    sel.add(option('選択してください', ''));
+    const cats = directory.categories.filter(
+      (cat) =>
+        !$(preset).value ||
+        cat.id === $(preset).value ||
+        inCat(cat.id).some((c) => c.id === pair[key]),
+    );
+    for (const cat of cats) {
+      const group = el('optgroup');
+      group.label = cat.name;
+      for (const c of inCat(cat.id)) group.append(option('# ' + c.name, c.id));
+      if (group.children.length) sel.append(group);
+    }
+    sel.value = pair[key] || '';
+    const hint = el('small');
+    function refresh() {
+      const c = directory.channels.find((c) => c.id === sel.value);
+      hint.textContent = c
+        ? directory.categories.find((cat) => cat.id === c.category)?.name + ' · ' + c.id
+        : pair[key]
+          ? '選び直してください'
+          : '';
+      if (c && key === 'source' && !label.value)
+        label.value = c.name.replace(/_ちゃんと購入用?$/, '').slice(0, 64);
+    }
+    sel.onchange = refresh;
+    refresh();
+    field.append(sel, hint);
+    row.append(field);
+  }
+  row.append(
+    button('解除', () => {
+      row.remove();
+      mappingDirty = true;
+    }),
+  );
+  $('pairs').append(row);
+}
+function pairValues() {
+  return [...$('pairs').children].map((row) => ({
+    source: row.querySelector('[data-key=source]').value,
+    destination: row.querySelector('[data-key=destination]').value,
+    label: row.querySelector('input').value.trim(),
+  }));
+}
+$('settings').onclick = async () => {
+  if (busy || !data) return;
+  if (dirty) {
+    $('feedback').textContent = '編集中の内容を保存してから設定を開いてください。';
+    return;
+  }
+  busy = true;
+  $('feedback').textContent = 'カテゴリーを取得しています…';
+  try {
+    directory = await api('channels');
+    for (const [key, preferred] of [
+      ['fromCat', 'ちゃんと購入用'],
+      ['toCat', 'BOT用'],
+    ]) {
+      const select = $(key);
+      select.replaceChildren(
+        option('選択してください', ''),
+        ...directory.categories.map((c) => option(c.name, c.id)),
+      );
+      const saved = directory.pairs[0]?.[key === 'fromCat' ? 'source' : 'destination'];
+      select.value =
+        directory.channels.find((c) => c.id === saved)?.category ??
+        directory.categories.find((c) => c.name === preferred)?.id ??
+        '';
+    }
+    $('pairs').replaceChildren();
+    directory.pairs.forEach(addPair);
+    $('note').textContent = '保存してもDiscordに投稿されません。';
+    $('feedback').textContent = '';
+    mappingDirty = false;
+    $('mapping').showModal();
+  } catch (e) {
+    $('feedback').textContent = e.message;
+  } finally {
+    busy = false;
+  }
+};
+for (const key of ['fromCat', 'toCat'])
+  $(key).onchange = () => {
+    const pairs = pairValues();
+    $('pairs').replaceChildren();
+    pairs.forEach(addPair);
+    $('note').textContent = '追加する候補を変更しました。登録済みの組み合わせは保持されます。';
+  };
+$('pairs').oninput = () => {
+  mappingDirty = true;
+};
+$('more').onclick = () => {
+  addPair();
+  mappingDirty = true;
+  $('pairs').lastChild.querySelector('input').focus();
+};
+$('match').onclick = () => {
+  const a = $('fromCat').value,
+    b = $('toCat').value;
+  if (!a || !b || a === b) {
+    $('note').textContent = '異なるカテゴリーを2つ選んでください。';
+    return;
+  }
+  const used = new Set(pairValues().map((p) => p.source));
+  let count = 0;
+  for (const c of inCat(a)) {
+    if (!c.key || used.has(c.id) || /^(ルール|rules?)$/i.test(c.name)) continue;
+    const matches = inCat(b).filter((d) => c.key === d.key && (!d.day || d.day === c.day));
+    if (matches.length !== 1) continue;
+    addPair({
+      source: c.id,
+      destination: matches[0].id,
+      label: c.name.replace(/_ちゃんと購入用?$/, '').slice(0, 64),
+    });
+    count++;
+    mappingDirty = true;
+  }
+  $('note').textContent = count
+    ? count + '件を追加しました。保存前に組み合わせを確認してください。'
+    : '新しい一致はありません。手動でも追加できます。';
+};
+$('mapping').oncancel = (e) => {
+  e.preventDefault();
+  $('cancel').click();
+};
+$('cancel').onclick = () => {
+  if (!busy && (!mappingDirty || confirm('設定の変更を破棄しますか？'))) {
+    mappingDirty = false;
+    $('mapping').close();
+  }
+};
+$('apply').onclick = async () => {
+  if (busy) return;
+  const pairs = pairValues();
+  if (
+    pairs.some((p) => !p.source || !p.destination || !p.label) ||
+    new Set(pairs.map((p) => p.source)).size !== pairs.length
+  ) {
+    $('note').textContent = '未入力の項目、または取り込み元の重複があります。';
+    return;
+  }
+  if (
+    directory.pairs.some((old) => !pairs.some((p) => p.source === old.source)) &&
+    !confirm('紐づけを解除しても取り込んだデータは保持されます。保存しますか？')
+  )
+    return;
+  busy = true;
+  $('mapping').inert = true;
+  try {
+    await api('channels', { version: directory.version, pairs });
+    mappingDirty = false;
+    $('mapping').close();
+  } catch (e) {
+    $('note').textContent = e.message;
+    return;
+  } finally {
+    busy = false;
+    $('mapping').inert = false;
+  }
+  await changeChannel(
+    pairs.some((p) => p.source === data.channelId) ? data.channelId : pairs[0]?.source,
+  );
+};
+changeChannel();
+setInterval(async () => {
+  if (document.hidden || busy || !data) return;
+  try {
+    displayBackup(await api('backup'));
+  } catch {
+    $('backup').textContent = '同期状況を取得できません';
+  }
+}, 60000);

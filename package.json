@@ -10,6 +10,7 @@
     "test": "tsx --test test/*.test.ts",
     "test:csv": "tsx src/test.ts",
     "check": "tsc -p tsconfig.test.json --noEmit",
+    "review:restore": "node --env-file=.env dist/review/restore.js",
     "review:import": "node --env-file=.env dist/review/import.js",
     "review": "node --env-file=.env dist/review/server.js"
   },
