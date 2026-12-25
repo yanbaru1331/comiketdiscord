@@ -1,5 +1,6 @@
 export type ReviewTarget = {
   guildId: string;
+  roleId: string;
   archiveId: string;
   channelId: string;
   singleBook: string;
@@ -15,6 +16,7 @@ export function reviewTarget(env: NodeJS.ProcessEnv): ReviewTarget {
   }
   return {
     guildId: id('DISCORD_GUILD_ID'),
+    roleId: id('REVIEW_ROLE_ID'),
     archiveId: id('REVIEW_CATEGORY_ID'),
     channelId: id('REVIEW_CHANNEL_ID'),
     singleBook: id('REVIEW_SINGLE_BOOK_EMOJI_ID'),

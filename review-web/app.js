@@ -13,7 +13,7 @@ let data,
   dirty = false,
   busy = false,
   toastTimer;
-const readError = new URLSearchParams(location.search).get('error');
+
 const format = (date) =>
   new Date(date).toLocaleString('ja-JP', {
     timeZone: 'Asia/Tokyo',
@@ -29,20 +29,6 @@ const button = (text, fn, cls = '') => {
   b.onclick = fn;
   return b;
 };
-function showGate(error) {
-  $('workspace').hidden = $('account').hidden = true;
-  $('gate').hidden = false;
-  $('notice').textContent =
-    {
-      member:
-        '指定のDiscordサーバーへの参加を確認できませんでした。参加済みのアカウントでログインしてください。',
-      login: 'ログインできませんでした。もう一度お試しください。',
-      configuration: 'Discordログインの設定が完了していません。管理者にご確認ください。',
-      unavailable: '接続を確認できませんでした。しばらくしてから再度お試しください。',
-    }[error] || 'このページは指定のDiscordサーバーのメンバー限定です。';
-  $('login').hidden = ['configuration', 'unavailable'].includes(error);
-  $('retry').hidden = !$('login').hidden;
-}
 function link(url, label, image = false) {
   try {
     const u = new URL(url);
@@ -327,7 +313,7 @@ async function save(status) {
     $('form').inert = false;
   }
 }
-$('retry').onclick = () => location.replace('/');
+
 $('form').oninput = () => {
   dirty = true;
 };
@@ -347,7 +333,7 @@ $('logout').onclick = async () => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
   });
-  if (r.ok) {
+  if (r.ok || r.status === 403) {
     dirty = false;
     location.replace('/');
   }
@@ -363,20 +349,17 @@ window.onbeforeunload = (e) => {
   }
 };
 async function init() {
-  if (readError) {
-    showGate(readError);
-    return;
-  }
   const res = await fetch('/api/reviews');
-  const result = await res.json();
-  if (!res.ok) {
-    showGate(res.status === 401 ? '' : result.error);
+  if (res.status === 403) {
+    location.replace('/');
     return;
   }
-  data = result;
-  $('gate').hidden = true;
+  if (!res.ok) throw new Error('読み込みに失敗しました。');
+  data = await res.json();
   $('workspace').hidden = $('account').hidden = false;
   $('user').textContent = data.user.name;
   select(data.items.find((r) => r.status === 'draft')?.id || data.items[0]?.id);
 }
-init().catch(() => showGate('unavailable'));
+init().catch(() => {
+  document.body.textContent = '読み込みに失敗しました。再読み込みしてください。';
+});
