@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>C108 · 購入希望の確認</title>
+    <title>Comiket · 購入管理</title>
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/app.js"></script>
   </head>
@@ -20,18 +20,46 @@
             stroke-linejoin="round"
           />
         </svg>
-        Comiket <b>C108</b>
+        Comiket <b>管理</b>
       </div>
       <div id="account" hidden><span id="user"></span><button id="logout">ログアウト</button></div>
     </header>
     <main id="workspace" hidden>
       <div class="heading">
         <h1>購入希望の確認</h1>
-        <span class="area">1日目　/　西1・2ホール</span>
+        <span id="backup" class="area"></span>
         <div class="progress">
           <span id="stats"></span><progress id="meter" value="0" max="1"></progress>
         </div>
       </div>
+      <div class="tools">
+        <select id="channel" aria-label="確認する購入希望チャンネル"></select>
+        <button id="import" class="primary">Discordから取り込む</button>
+        <button id="settings">チャンネル設定</button>
+      </div>
+      <p id="feedback" role="status"></p>
+      <dialog id="mapping" aria-labelledby="mappingTitle">
+        <div class="title">
+          <h2 id="mappingTitle">チャンネル設定</h2>
+          <button id="cancel">閉じる</button>
+        </div>
+        <div class="contents">
+          <p>
+            カテゴリーを選ぶと、同じエリアの組み合わせを提案できます。複数の日程で同じ当日用チャンネルを使えます。
+          </p>
+          <div class="categories">
+            <label>ちゃんと購入用のカテゴリー<select id="fromCat"></select></label>
+            <label>当日用のカテゴリー<select id="toCat"></select></label>
+            <button id="match">名前から自動で紐づけ</button>
+          </div>
+          <div id="pairs"></div>
+          <button id="more">＋ 紐づけを追加</button>
+        </div>
+        <div class="title">
+          <span id="note" role="status"></span
+          ><button id="apply" class="primary">設定を保存</button>
+        </div>
+      </dialog>
       <div class="columns">
         <aside class="panel">
           <nav id="filters" aria-label="確認状況"></nav>
@@ -63,6 +91,9 @@
                 >サークル名<input id="circle" maxlength="160" required placeholder="お品書きで確認"
               /></label>
             </div>
+            <label class="priority"
+              >優先度 <small>任意</small><input id="priority" maxlength="40" placeholder="例：普通"
+            /></label>
             <div id="products"></div>
             <button id="add" type="button">＋ 商品を追加</button>
             <label
