@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>403 · Discord ログイン</title>
+    <style nonce="{{nonce}}">
+      body {
+        display: grid;
+        place-items: center;
+        min-height: 100svh;
+        margin: 0;
+        background: #f5f6fb;
+        color: #202340;
+        font: 1rem/1.7 system-ui, sans-serif;
+      }
+      main {
+        max-width: 25rem;
+        margin: 1rem;
+        padding: clamp(1.5rem, 6vw, 3rem);
+        border-top: 5px solid #5147df;
+        border-radius: 1rem;
+        background: white;
+        box-shadow: 0 15px 60px #26285214;
+      }
+      small { color: #5147df; font-weight: bold; }
+      h1 { margin: .5rem 0; font-size: 1.4rem; }
+      a {
+        display: block;
+        margin-top: 1.5rem;
+        padding: .75rem;
+        border-radius: .5rem;
+        color: white;
+        background: #5147df;
+        text-align: center;
+        text-decoration: none;
+      }
+      a:hover { background: #3930b2; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <small>403 Forbidden</small>
+      <h1>アクセス権を確認できません</h1>
+      <p>指定のサーバーで管理用ロールを持つ Discord アカウントでログインしてください。</p>
+      <a href="/auth/login">Discordでログイン</a>
+    </main>
+  </body>
+</html>
